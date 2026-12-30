@@ -200,15 +200,27 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -e
+          set -eux
           cp "${{ steps.sign.outputs.apk }}" "$RUNNER_TEMP/rikkahub-pure-codex.apk"
           TAG="codex-cli-apk"
-          if ! gh release view "$TAG" > /dev/null 2>&1; then
-            gh release create "$TAG" \
-              --title "RikkaHub Agent Pure · Codex CLI build" \
-              --notes "Pure with the Codex CLI provider, Codex CLI request shaping and a one-tap \"Codex CLI\" option in the add-provider dialog."
+          API="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY"
+          AUTH="Authorization: Bearer $GH_TOKEN"
+          ACCEPT="Accept: application/vnd.github+json"
+          RELEASE_ID="$(curl -sf -H "$AUTH" -H "$ACCEPT" "$API/releases/tags/$TAG" | jq -r '.id // empty' || true)"
+          if [ -z "$RELEASE_ID" ]; then
+            RELEASE_ID="$(curl -sf -X POST -H "$AUTH" -H "$ACCEPT" "$API/releases" \
+              -d "{\"tag_name\":\"$TAG\",\"target_commitish\":\"$GITHUB_SHA\",\"name\":\"RikkaHub Agent Pure · Codex CLI build\",\"body\":\"RikkaHub Agent Pure with the Codex CLI provider, Codex CLI request shaping and a one-tap Codex CLI option in the add-provider dialog.\"}" \
+              | jq -r '.id')"
           fi
-          gh release upload "$TAG" "$RUNNER_TEMP/rikkahub-pure-codex.apk" --clobber
+          echo "release id: $RELEASE_ID"
+          for ASSET_ID in $(curl -sf -H "$AUTH" -H "$ACCEPT" "$API/releases/$RELEASE_ID/assets" \
+              | jq -r '.[] | select(.name == "rikkahub-pure-codex.apk") | .id'); do
+            curl -sf -X DELETE -H "$AUTH" -H "$ACCEPT" "$API/releases/assets/$ASSET_ID" || true
+          done
+          curl -sf -X POST -H "$AUTH" -H "Content-Type: application/vnd.android.package-archive" \
+            --data-binary @"$RUNNER_TEMP/rikkahub-pure-codex.apk" \
+            "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=rikkahub-pure-codex.apk" \
+            | jq -r '.browser_download_url'
 
       - name: Show ccache stats
         if: always()
